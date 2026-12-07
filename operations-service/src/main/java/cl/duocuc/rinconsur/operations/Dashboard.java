@@ -16,5 +16,12 @@ public record Dashboard(
     Integer observadores,
     Integer supervisores,
     Integer accesosActivos,
-    @NotNull List<Sesion> actividad
-) {}
+    @NotNull List<Sesion> actividad,
+    Jornada jornada,
+    Directorio directorio
+) {
+    public record Jornada(EstadisticaDiaria estadistica, long programadas, long enCurso, long finalizadas) {}
+
+    public record Directorio(long administradores, long supervisores, long observadores, long cajeros,
+            long usuariosActivos, long usuariosInactivos, long accesosActivos, long accesosInactivos) {}
+}

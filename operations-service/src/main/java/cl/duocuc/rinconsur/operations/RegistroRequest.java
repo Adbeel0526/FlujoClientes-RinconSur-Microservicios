@@ -5,5 +5,7 @@ import java.util.UUID;
 
 public record RegistroRequest(
     @NotNull UUID id,
-    @NotNull Categoria categoria
+    @NotNull Categoria categoria,
+    @io.swagger.v3.oas.annotations.media.Schema(description = "Obligatorio para visitas nuevas. Opcional en tránsito y no determinados.")
+    RangoEdad rangoEdad
 ) {}

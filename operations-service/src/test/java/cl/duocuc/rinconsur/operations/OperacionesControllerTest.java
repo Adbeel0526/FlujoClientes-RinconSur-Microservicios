@@ -23,13 +23,29 @@ class OperacionesControllerTest {
     @Test
     void devuelveConfiguracionYRespetaContrato() throws Exception {
         when(identidad.autenticar(token)).thenReturn(observador);
-        when(servicio.configuracion()).thenReturn(new Configuracion(LocalTime.of(8, 0), LocalTime.of(22, 0), 30, 60, "UTC"));
+        when(servicio.configuracion(observador)).thenReturn(new Configuracion(LocalTime.of(8, 0), LocalTime.of(22, 0), 30, 60, "UTC"));
         mvc.perform(get(ruta + "/configuracion").header("Authorization", token))
             .andExpect(status().isOk()).andExpect(jsonPath("$.minimo").value(30))
             .andExpect(jsonPath("$.zona").value("UTC"));
         when(servicio.sesiones(observador, true)).thenReturn(List.of());
         mvc.perform(get(ruta + "/sesiones?historial=true").header("Authorization", token))
             .andExpect(status().isOk()).andExpect(content().json("[]"));
+    }
+
+    @Test
+    void tableroDeCajaDevuelveSoloTotales() throws Exception {
+        var cajero = new Usuario(4, "Caja", Rol.CAJERO, true);
+        when(identidad.autenticar(token)).thenReturn(cajero);
+        when(servicio.dashboardCaja(cajero)).thenReturn(new DashboardCaja(
+                java.time.LocalDate.of(2026, 11, 20), "America/Santiago", 4, 2, 20, 12, 5, 3, 4, 8, 2));
+        mvc.perform(get(ruta + "/compradores/dashboard").header("Authorization", token))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"fecha":"2026-11-20","zona":"America/Santiago","sesionesRealizadas":4,
+                         "sesionesEnCurso":2,"totalPersonasRegistradas":20,"totalVisitas":12,"totalTransito":5,
+                         "totalNoDeterminados":3,"totalCompradores":4,"totalNoCompradoresEstimados":8,
+                         "totalCompradoresPropios":2}
+                        """, org.springframework.test.json.JsonCompareMode.STRICT));
     }
 
     @Test

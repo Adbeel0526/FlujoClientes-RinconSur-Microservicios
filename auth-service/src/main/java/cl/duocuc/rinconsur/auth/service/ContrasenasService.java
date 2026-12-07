@@ -1,6 +1,7 @@
 package cl.duocuc.rinconsur.auth.service;
 
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
 
 import cl.duocuc.rinconsur.auth.client.CorreoClient;
 import cl.duocuc.rinconsur.auth.client.UsuarioClient;
@@ -28,6 +29,7 @@ public class ContrasenasService {
         this.cambios = cambios;
     }
 
+    @Transactional
     public void solicitar(String direccion) {
         UsuarioResponse usuario;
         try {

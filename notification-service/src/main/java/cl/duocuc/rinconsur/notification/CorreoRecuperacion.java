@@ -36,6 +36,17 @@ public class CorreoRecuperacion {
     }
 
     public void enviar(String token, SolicitudCorreo datos) {
+        enviar(token, datos.correo(), "Código para recuperar tu cuenta de Rincón Sur",
+                "Ingresa este código en Rincón Sur: " + datos.codigo() + "\n\nCaduca en 15 minutos.");
+    }
+
+    public void enviarTemporal(String token, SolicitudTemporal datos) {
+        enviar(token, datos.correo(), "Tu cuenta de Rincón Sur",
+                "Contraseña temporal: " + datos.contrasena()
+                        + "\n\nCámbiala desde tu perfil después de iniciar sesión.");
+    }
+
+    private void enviar(String token, String destinatario, String asunto, String contenido) {
         if (interno.length < 32 || token == null
                 || !MessageDigest.isEqual(interno, token.getBytes(StandardCharsets.UTF_8))) {
             throw new ResponseStatusException(HttpStatus.UNAUTHORIZED);
@@ -48,15 +59,15 @@ public class CorreoRecuperacion {
 
         SimpleMailMessage mensaje = new SimpleMailMessage();
         mensaje.setFrom(desde);
-        mensaje.setTo(datos.correo());
-        mensaje.setSubject("Código para recuperar tu cuenta de Rincón Sur");
-        mensaje.setText("Ingresa este código en Rincón Sur: " + datos.codigo() + "\n\nCaduca en 15 minutos.");
+        mensaje.setTo(destinatario);
+        mensaje.setSubject(asunto);
+        mensaje.setText(contenido);
 
         try {
             correo.send(mensaje);
         } catch (MailException error) {
-            LOG.warn("No se pudo entregar un correo de recuperación");
-            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE, null, error);
+            LOG.warn("SMTP no confirmó el envío de un correo");
+            throw new ResponseStatusException(HttpStatus.SERVICE_UNAVAILABLE);
         }
     }
 }

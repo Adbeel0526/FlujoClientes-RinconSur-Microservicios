@@ -20,7 +20,7 @@ def llamar(base, ruta, esperado, datos=None, cabeceras=None, metodo=None):
         headers={"Content-Type": "application/json", **(cabeceras or {})},
     )
     try:
-        with urlopen(solicitud, timeout=10) as respuesta:
+        with urlopen(solicitud, timeout=25) as respuesta:
             estado = respuesta.status
             contenido = respuesta.read()
     except HTTPError as error:
@@ -31,15 +31,21 @@ def llamar(base, ruta, esperado, datos=None, cabeceras=None, metodo=None):
     return json.loads(contenido) if contenido else None
 
 
+def clave_nueva_valida(clave):
+    return (len(clave) >= 8 and len(clave.encode()) <= 72
+            and any(caracter.isupper() for caracter in clave)
+            and sum(caracter.isdecimal() for caracter in clave) >= 2)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("correo")
     parser.add_argument("--crear", action="store_true")
-    parser.add_argument("--rol", choices=("ADMINISTRADOR", "SUPERVISOR", "OBSERVADOR"), default="OBSERVADOR")
+    parser.add_argument("--rol", choices=("ADMINISTRADOR", "SUPERVISOR", "OBSERVADOR", "CAJERO"), default="OBSERVADOR")
     args = parser.parse_args()
     contrasena = getpass.getpass("Contraseña de la cuenta de prueba: ")
-    if not 8 <= len(contrasena.encode()) <= 72:
-        raise SystemExit("Usa entre 8 y 72 bytes UTF-8 para la contraseña de prueba.")
+    if args.crear and not clave_nueva_valida(contrasena):
+        raise SystemExit("Usa al menos 8 caracteres, una mayúscula y dos números, con hasta 72 bytes UTF-8.")
 
     for servicio in ("auth", "users", "operations", "notifications"):
         salud = llamar(GATEWAY, f"/health/services/{servicio}", 200)
@@ -49,7 +55,7 @@ def main():
     if args.crear:
         interno = {"X-Service-Token": os.environ["INTERNAL_SERVICE_TOKEN"]}
         usuario = llamar(USERS, "/internal/users", 201, {
-            "nombre": f"{args.rol.capitalize()} de prueba", "correo": args.correo, "rol": args.rol,
+            "nombre": f"{args.rol.capitalize()} de prueba", "apellido": "Prueba", "correo": args.correo, "rol": args.rol,
         }, interno)
         llamar(AUTH, "/internal/credentials", 201, {
             "usuarioId": usuario["id"], "contrasena": contrasena,

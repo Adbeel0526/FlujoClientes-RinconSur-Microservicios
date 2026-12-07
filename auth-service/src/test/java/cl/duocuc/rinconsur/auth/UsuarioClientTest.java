@@ -42,16 +42,16 @@ class UsuarioClientTest {
         responder("""
                 {"usuarios":[%s],"pagina":2,"totalPaginas":3,"totalUsuarios":41}
                 """.formatted(USUARIO));
-        var pagina = cliente.listar(2);
+        var pagina = cliente.listar(2, "Eva+Rojas", RolCuenta.CAJERO, false);
         assertThat(pagina.totalUsuarios()).isEqualTo(41);
         assertThat(pagina.usuarios()).extracting(UsuarioResponse::id).containsExactly(7L);
-        verificar(HttpMethod.GET, "/internal/users?pagina=2&cantidad=20", null);
+        verificar(HttpMethod.GET, "/internal/users?pagina=2&cantidad=20&buscar=Eva%2BRojas&rol=CAJERO&activo=false", null);
     }
 
     @Test
     void enviaElActorEnLasOperacionesDeAdministracion() {
         responder(USUARIO);
-        var datos = new UsuarioInterno("Eva", "eva@example.org", RolCuenta.OBSERVADOR, true);
+        var datos = new UsuarioInterno("Eva", "eva@example.org", RolCuenta.OBSERVADOR, true, "Rojas", false, null);
 
         assertThat(cliente.crear(datos, 9).id()).isEqualTo(7);
         verificar(HttpMethod.POST, "/internal/users", "9");
@@ -105,10 +105,18 @@ class UsuarioClientTest {
         clearInvocations(transporte);
 
         assertThatCode(() -> new CorreoClient(builder, "token-interno-de-prueba")
-                .enviar("eva@example.org", "ab".repeat(32))).doesNotThrowAnyException();
+                .enviar("eva@example.org", "012345")).isInstanceOfSatisfying(ErrorCuenta.class,
+                        error -> assertThat(error.getEstado()).isEqualTo(HttpStatus.SERVICE_UNAVAILABLE));
         verify(transporte).exchange(argThat(solicitud -> solicitud.method() == HttpMethod.POST
                 && solicitud.url().toString().equals("http://notification-service/internal/notifications/password-reset")
                 && "token-interno-de-prueba".equals(solicitud.headers().getFirst("X-Service-Token"))));
+    }
+
+    @Test
+    void eliminarAceptaEl204SinCuerpoYEnviaElActor() {
+        when(transporte.exchange(any())).thenReturn(Mono.just(ClientResponse.create(HttpStatus.NO_CONTENT).build()));
+        assertThatCode(() -> cliente.eliminar(7, 9)).doesNotThrowAnyException();
+        verificar(HttpMethod.DELETE, "/internal/users/7", "9");
     }
 
     private void responder(String json) {

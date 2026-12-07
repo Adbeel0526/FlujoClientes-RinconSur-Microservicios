@@ -76,7 +76,11 @@ public class Identidad {
     }
 
     public List<Usuario> usuariosActivos() {
-        List<Usuario> activos = new ArrayList<>();
+        return usuarios().stream().filter(Usuario::activo).toList();
+    }
+
+    public List<Usuario> usuarios() {
+        List<Usuario> cuentas = new ArrayList<>();
         try {
             int pagina = 0;
             PaginaUsuarios resultado;
@@ -85,12 +89,9 @@ public class Identidad {
                         .uri("/internal/users?pagina={pagina}&cantidad=100", pagina++);
 
                 resultado = consultar(solicitud, PaginaUsuarios.class);
-                resultado.usuarios()
-                        .stream()
-                        .filter(Usuario::activo)
-                        .forEach(activos::add);
+                cuentas.addAll(resultado.usuarios());
             } while (pagina < resultado.totalPaginas());
-            return activos;
+            return cuentas;
         } catch (WebClientException error) {
             throw indisponible();
         }

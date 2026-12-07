@@ -6,7 +6,8 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 
 public record UsuarioDatos(
-        @NotBlank
+        @NotBlank(message = "Debes ingresar un nombre")
+        @NombrePersona
         @Size(max = 100)
         String nombre,
         @NotBlank
@@ -14,5 +15,12 @@ public record UsuarioDatos(
         @Size(max = 254)
         String correo,
         @NotNull RolCuenta rol,
-        @Size(min = 8, max = 72) String contrasena) {
+        @NotBlank(message = "Debes ingresar un apellido") @NombrePersona @Size(max = 100) String apellido,
+        @TelefonoChileno String telefono) {
+    public UsuarioDatos {
+        nombre = nombre == null ? null : nombre.strip();
+        apellido = apellido == null ? null : apellido.strip();
+        correo = correo == null ? null : correo.strip();
+        telefono = TelefonoChileno.Formato.nacional(telefono);
+    }
 }

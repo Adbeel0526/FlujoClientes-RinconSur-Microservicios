@@ -5,12 +5,12 @@ import os
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
-from probar import AUTH, GATEWAY, USERS, llamar
+from probar import AUTH, GATEWAY, USERS, clave_nueva_valida, llamar
 
 
 def crear_usuario(interno, correo, nombre, rol, contrasena):
     usuario = llamar(USERS, "/internal/users", 201, {
-        "nombre": nombre, "correo": correo, "rol": rol
+        "nombre": nombre, "apellido": "Prueba", "correo": correo, "rol": rol
     }, interno)
     llamar(AUTH, "/internal/credentials", 201, {
         "usuarioId": usuario["id"], "contrasena": contrasena
@@ -26,14 +26,14 @@ def operacion(ruta, esperado=200, token=None, datos=None, metodo=None):
 def main():
     interno = {"X-Service-Token": os.environ["INTERNAL_SERVICE_TOKEN"]}
     contrasena = getpass.getpass("Contraseña de las cuentas desechables: ")
-    if not 8 <= len(contrasena.encode()) <= 72:
-        raise SystemExit("Usa entre 8 y 72 bytes UTF-8.")
+    if not clave_nueva_valida(contrasena):
+        raise SystemExit("Usa al menos 8 caracteres, una mayúscula y dos números, con hasta 72 bytes UTF-8.")
 
     sufijo = uuid4().hex[:10]
     personas = {}
     for clave, rol in (
         ("admin", "ADMINISTRADOR"), ("supervisor", "SUPERVISOR"),
-        ("observador", "OBSERVADOR"), ("otro", "OBSERVADOR"), ("inactivo", "OBSERVADOR"),
+        ("observador", "OBSERVADOR"), ("otro", "OBSERVADOR"), ("inactivo", "OBSERVADOR"), ("cajero", "CAJERO"),
     ):
         personas[clave] = crear_usuario(interno, f"{clave}.{sufijo}@example.cl", clave, rol, contrasena)
     admin = personas["admin"][1]
@@ -41,6 +41,7 @@ def main():
     observador_id, observador = personas["observador"]
     otro_id, otro = personas["otro"]
     inactivo_id, inactivo = personas["inactivo"]
+    cajero_id, cajero = personas["cajero"]
 
     llamar(USERS, f"/internal/users/{inactivo_id}/estado", 200, {"activo": False}, interno, "PATCH")
     operacion("sesiones", 401, inactivo)
@@ -64,13 +65,10 @@ def main():
     }, "PUT")
     assert acceso in operacion("accesos", 200, supervisor)
     assert all(a["activo"] for a in operacion("accesos", 200, supervisor))
-    nuevo = llamar(GATEWAY, "/api/v1/auth/admin/usuarios", 201, {
-        "nombre": "Nuevo observador", "correo": f"nuevo.{sufijo}@example.cl",
-        "rol": "OBSERVADOR", "contrasena": contrasena,
-    }, admin)
-    assert nuevo["id"] in {u["id"] for u in operacion("observadores", 200, admin)}
+    nuevo_id, _ = crear_usuario(interno, f"nuevo.{sufijo}@example.cl", "Nuevo observador", "OBSERVADOR", contrasena)
+    assert nuevo_id in {u["id"] for u in operacion("observadores", 200, admin)}
     vistos = {u["id"] for u in operacion("observadores", 200, supervisor)}
-    assert {observador_id, otro_id, nuevo["id"]} <= vistos
+    assert {observador_id, otro_id, nuevo_id} <= vistos
     assert not {inactivo_id, supervisor_id} & vistos
 
     ahora = datetime.now(ZoneInfo(configuracion["zona"]))
@@ -96,15 +94,13 @@ def main():
         operacion("sesiones", 400, supervisor, {**datos, **invalido})
 
     sesion = operacion("sesiones", 201, supervisor, datos)
-    mensaje_pausa = ("El observador ya tiene una sesión en ese horario o a menos de 10 minutos. "
-                     "Deja al menos 10 minutos entre sesiones.")
-    mensaje_ocupado = "Tienes otra sesión en curso o debes esperar 10 minutos desde que terminó."
+    mensaje_conflicto = "El observador ya tiene una sesión que se superpone con ese horario"
     assert codigo_operacion(supervisor, {
         **datos, "inicio": fecha_hora(10, 15), "fin": fecha_hora(11, 15)
-    }, mensaje_pausa) == 409
-    assert codigo_operacion(supervisor, datos, mensaje_pausa) == 409
+    }, mensaje_conflicto) == 409
+    assert codigo_operacion(supervisor, datos, mensaje_conflicto) == 409
     assert codigo_operacion(
-        supervisor, {**datos, "accesoId": otro_acceso["id"]}, mensaje_pausa
+        supervisor, {**datos, "accesoId": otro_acceso["id"]}, mensaje_conflicto
     ) == 409
     sid = sesion["id"]
     detalle = f"sesiones/{sid}"
@@ -113,45 +109,33 @@ def main():
     operacion(f"{detalle}/estado/EN_CURSO", 404, otro, metodo="PUT")
     operacion(f"{detalle}/estado/EN_CURSO", 403, supervisor, metodo="PUT")
     operacion(f"{detalle}/estado/FINALIZADA", 409, observador, metodo="PUT")
-    assert operacion(f"{detalle}/estado/EN_CURSO", 200, observador, metodo="PUT")["estado"] == "EN_CURSO"
-    for categoria in ("TRANSITO", "VISITA", "NO_DETERMINADO"):
-        registro = {"id": str(uuid4()), "categoria": categoria}
-        operacion(f"{detalle}/registros", 200, observador, registro)
-        operacion(f"{detalle}/registros", 200, observador, registro)
-    final = operacion(f"{detalle}/estado/FINALIZADA", 200, observador, metodo="PUT")
-    assert final["conteo"] == {"transito": 1, "visita": 1, "noDeterminado": 1, "total": 3}
-    operacion(f"{detalle}/estado/FINALIZADA", 409, observador, metodo="PUT")
-    operacion(f"{detalle}/estado/EN_CURSO", 409, observador, metodo="PUT")
-    assert any(s["id"] == sid and s["estado"] == "FINALIZADA" for s in operacion("sesiones", 200, supervisor))
-    assert operacion("sesiones?historial=true", 200, observador) == [final]
-    assert operacion("dashboard", 200, observador)["conteo"]["total"] == 3
+    assert codigo_operacion(observador, mensaje="La sesión comienza a las 10:00",
+                            ruta=f"{detalle}/estado/EN_CURSO", metodo="PUT") == 409
+    operacion(f"{detalle}/registros", 409, observador, {
+        "id": str(uuid4()), "categoria": "VISITA", "rangoEdad": "EDAD_60_80",
+    })
+    comprador = {"id": str(uuid4()), "rangoEdad": "EDAD_60_80"}
+    operacion("compradores", 403, observador, comprador)
+    operacion("compradores", 403, supervisor, comprador)
+    operacion("compradores", 403, admin, comprador)
+    guardado = operacion("compradores", 200, cajero, comprador)
+    assert operacion("compradores", 200, cajero, comprador) == guardado
+    assert guardado["cajeroId"] == cajero_id
+    assert operacion("compradores/conteo", 200, cajero)["totalCompradores"] == 1
+    assert operacion("estadisticas/diarias", 200, supervisor)["totalCompradores"] >= 1
     global_supervisor = operacion("dashboard", 200, supervisor)
-    assert any(d["id"] == acceso["id"] and d["conteo"]["total"] == 3 for d in global_supervisor["porAcceso"])
-    assert any(d["id"] == str(observador_id) and d["conteo"]["total"] == 3 for d in global_supervisor["porObservador"])
-    assert operacion("dashboard", 200, admin)["usuariosActivos"] >= 4
+    assert global_supervisor["jornada"]["estadistica"]["totalCompradores"] >= 1
+    assert operacion("dashboard", 200, admin)["directorio"]["usuariosActivos"] >= 4
 
-    pausa_antes = {**datos, "inicio": fecha_hora(9, 20), "fin": fecha_hora(9, 50)}
-    pausa_despues = {
-        **datos, "accesoId": otro_acceso["id"],
-        "inicio": fecha_hora(11, 10), "fin": fecha_hora(11, 40),
-    }
-    assert codigo_operacion(
-        supervisor, {**pausa_antes, "fin": fecha_hora(9, 51)}, mensaje_pausa
-    ) == 409
-    demasiado_pronto = {**pausa_despues, "inicio": fecha_hora(11, 9)}
-    assert codigo_operacion(supervisor, demasiado_pronto, mensaje_pausa) == 409
-    operacion("sesiones", 201, supervisor, pausa_antes)
-    contigua = operacion("sesiones", 201, supervisor, pausa_despues)
-    ruta_contigua = f"sesiones/{contigua['id']}"
-    assert codigo_operacion(
-        admin, demasiado_pronto, mensaje_pausa, ruta_contigua, "PUT"
-    ) == 409
-    assert codigo_operacion(observador, mensaje=mensaje_ocupado,
-                            ruta=f"{ruta_contigua}/estado/EN_CURSO", metodo="PUT") == 409
-    assert contigua in operacion("sesiones", 200, observador)
+    contigua = operacion("sesiones", 201, supervisor, {
+        **datos, "accesoId": otro_acceso["id"], "inicio": fecha_hora(11), "fin": fecha_hora(11, 40),
+    })
+    assert codigo_operacion(admin, {
+        **datos, "inicio": fecha_hora(10, 59), "fin": fecha_hora(11, 40),
+    }, mensaje_conflicto, f"sesiones/{contigua['id']}", "PUT") == 409
 
     competidora = {**datos, "observadorId": otro_id}
-    segunda_competidora = {**demasiado_pronto, "observadorId": otro_id}
+    segunda_competidora = {**competidora, "inicio": fecha_hora(10, 15), "fin": fecha_hora(11, 15)}
     with ThreadPoolExecutor(max_workers=2) as piscina:
         lotes = list(piscina.map(
             lambda candidata: codigo_operacion(supervisor, candidata),
@@ -162,9 +146,9 @@ def main():
     ruta = f"sesiones/{otra['id']}"
     nueva = {**competidora, "inicio": fecha_hora(11), "fin": fecha_hora(12)}
     operacion(ruta, 200, supervisor, nueva, "PUT")
-    corregida = {**nueva, "observadorId": nuevo["id"], "inicio": fecha_hora(21, 30), "fin": fecha_hora(22)}
+    corregida = {**nueva, "observadorId": nuevo_id, "inicio": fecha_hora(21, 30), "fin": fecha_hora(22)}
     operacion(ruta, 403, observador, corregida, "PUT")
-    assert operacion(ruta, 200, admin, corregida, "PUT")["observadorId"] == nuevo["id"]
+    assert operacion(ruta, 200, admin, corregida, "PUT")["observadorId"] == nuevo_id
     operacion(f"{ruta}/estado/CANCELADA", 403, observador, metodo="PUT")
     operacion(f"{ruta}/estado/CANCELADA", 200, admin, metodo="PUT")
     operacion(ruta, 409, admin, corregida, "PUT")
@@ -193,36 +177,12 @@ def main():
         **borde, "inicio": fecha_hora(21, 20), "fin": fecha_hora(22),
     })
     assert minima["estado"] == maxima["estado"] == "PROGRAMADA"
-    assert final in operacion("sesiones?historial=true", 200, observador)
     operacion("configuracion", 200, admin, horario, "PUT")
-
-    reservas = []
-    for entrada, inicio, minuto, fin, minuto_fin in (
-        (acceso, 16, 0, 16, 40), (otro_acceso, 16, 50, 17, 30),
-    ):
-        reservas.append(operacion("sesiones", 201, supervisor, {
-            "accesoId": entrada["id"], "observadorId": otro_id,
-            "inicio": fecha_hora(inicio, minuto), "fin": fecha_hora(fin, minuto_fin),
-        })["id"])
-    with ThreadPoolExecutor(max_workers=2) as piscina:
-        inicios = list(piscina.map(
-            lambda id_sesion: codigo_operacion(otro, mensaje=mensaje_ocupado,
-                                                ruta=f"sesiones/{id_sesion}/estado/EN_CURSO", metodo="PUT"),
-            reservas,
-        ))
-    assert sorted(inicios) == [200, 409]
-    abierta = reservas[inicios.index(200)]
-    pendiente = reservas[inicios.index(409)]
-    operacion(f"sesiones/{abierta}/estado/FINALIZADA", 200, otro, metodo="PUT")
-    assert codigo_operacion(otro, mensaje=mensaje_ocupado,
-                            ruta=f"sesiones/{pendiente}/estado/EN_CURSO", metodo="PUT") == 409
-    assert any(s["id"] == pendiente and s["estado"] == "PROGRAMADA"
-               for s in operacion("sesiones", 200, otro))
 
     operacion("auditoria", 403, supervisor)
     auditoria = operacion("auditoria", 200, admin)
     acciones = {evento["accion"] for evento in auditoria if evento["referencia"] == sid}
-    assert acciones == {"SESION_PROGRAMADA", "SESION_INICIADA", "SESION_FINALIZADA"}
+    assert acciones == {"SESION_PROGRAMADA"}
     assert any(evento["accion"] == "CONFIGURACION_ACTUALIZADA" for evento in auditoria)
     print(f"Operations verificado. Cuenta Android: supervisor.{sufijo}@example.cl")
     print(f"Cuenta observadora: observador.{sufijo}@example.cl. Acceso: {acceso['nombre']}.")

@@ -3,6 +3,9 @@ package cl.duocuc.rinconsur.operations;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDateTime;
+import java.time.LocalDate;
+import java.util.EnumMap;
+import org.springframework.transaction.annotation.Isolation;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.time.ZoneOffset;
@@ -24,7 +27,7 @@ import org.springframework.transaction.annotation.Transactional;
 @Service
 public class OperacionesService {
 
-    private static final int PAUSA_MINUTOS = 10;
+    private static final java.time.format.DateTimeFormatter HORA = java.time.format.DateTimeFormatter.ofPattern("HH:mm");
 
     private final OperacionesRepository datos;
     private final Identidad identidad;
@@ -56,12 +59,34 @@ public class OperacionesService {
         this.reloj = reloj.withZone(calendario);
     }
 
-    public Configuracion configuracion() {
+    public Configuracion configuracion(Usuario usuario) {
+        exigir(usuario, Rol.ADMINISTRADOR, Rol.SUPERVISOR, Rol.OBSERVADOR);
         return datos.configuracion(calendario.getId(), false);
     }
 
-    public List<Acceso> accesos(Usuario usuario) {
-        return datos.accesos(usuario.rol() != Rol.ADMINISTRADOR);
+    public List<Acceso> accesos(Usuario usuario, String buscar, Boolean activo) {
+        exigir(usuario, Rol.ADMINISTRADOR, Rol.SUPERVISOR, Rol.OBSERVADOR);
+        if (buscar != null && buscar.length() > 80) {
+            throw invalido("La búsqueda no puede superar 80 caracteres");
+        }
+        if (usuario.rol() != Rol.ADMINISTRADOR && Boolean.FALSE.equals(activo)) {
+            throw new ErrorOperacion(HttpStatus.FORBIDDEN, "Solo administración puede consultar accesos inactivos");
+        }
+        Boolean estado = usuario.rol() == Rol.ADMINISTRADOR ? activo : Boolean.TRUE;
+        return datos.accesos(estado, buscar == null ? "" : buscar.strip().toLowerCase(Locale.ROOT));
+    }
+
+    @Transactional
+    public void eliminarAcceso(Usuario usuario, UUID id) {
+        exigir(usuario, Rol.ADMINISTRADOR);
+        datos.configuracion(calendario.getId(), true);
+        if (datos.accesoEnCurso(id)) {
+            throw conflicto("El acceso tiene una sesión en curso");
+        }
+        if (!datos.eliminarAcceso(id)) {
+            throw noExiste("Acceso inexistente");
+        }
+        auditoria.guardar(usuario, AccionAuditada.ACCESO_ELIMINADO, id);
     }
 
     public List<Observador> observadores(Usuario usuario) {
@@ -98,7 +123,7 @@ public class OperacionesService {
         datos.configuracion(calendario.getId(), true);
         datos.actualizarHorario(horario);
         auditoria.guardar(usuario, AccionAuditada.CONFIGURACION_ACTUALIZADA, null);
-        return configuracion();
+        return configuracion(usuario);
     }
 
     @Transactional
@@ -152,10 +177,8 @@ public class OperacionesService {
         validarHorario(horario, inicio, fin, ahora);
 
         UUID sesionId = id == null ? UUID.randomUUID() : id;
-        if (hayCruceDeHorario(observador.id(), sesionId, inicio, fin)
-                || datos.existeOcupacionReciente(observador.id(), sesionId, inicio.minusMinutes(PAUSA_MINUTOS), ahora)) {
-            throw conflicto("El observador ya tiene una sesión en ese horario o a menos de 10 minutos. "
-                    + "Deja al menos 10 minutos entre sesiones.");
+        if (datos.existeSuperposicion(observador.id(), inicio, fin, sesionId)) {
+            throw conflicto("El observador ya tiene una sesión que se superpone con ese horario");
         }
 
         datos.guardarSesion(sesionId, solicitud.accesoId(), observador, inicio, fin, ahora, id == null);
@@ -165,6 +188,7 @@ public class OperacionesService {
     }
 
     public List<Sesion> sesiones(Usuario usuario, boolean historial) {
+        exigir(usuario, Rol.ADMINISTRADOR, Rol.SUPERVISOR, Rol.OBSERVADOR);
         return datos.sesiones(usuario.rol() == Rol.OBSERVADOR ? usuario.id() : null, historial);
     }
 
@@ -187,12 +211,16 @@ public class OperacionesService {
                     yield AccionAuditada.SESION_FINALIZADA;
                 }
                 comprobarEstado(sesion.estado(), Estado.PROGRAMADA);
-                OffsetDateTime ahora = OffsetDateTime.now(reloj);
-                if (datos.existeOcupacionReciente(usuario.id(), id, ahora.minusMinutes(PAUSA_MINUTOS), ahora)) {
-                    throw conflicto("Tienes otra sesión en curso o debes esperar 10 minutos desde que terminó.");
+                if (datos.accesoEliminado(sesion.accesoId())) {
+                    throw conflicto("El acceso fue eliminado. Solicita reprogramar la sesión");
                 }
-                if (hayCruceDeHorario(usuario.id(), id, sesion.inicio(), sesion.fin())) {
-                    throw conflicto("El horario cruza otra sesión asignada o deja menos de 10 minutos entre ellas.");
+                OffsetDateTime ahora = OffsetDateTime.now(reloj);
+                comprobarHoraInicio(sesion.inicio(), ahora);
+                if (datos.tieneOtraSesionEnCurso(usuario.id(), id)) {
+                    throw conflicto("Tienes otra sesión en curso");
+                }
+                if (datos.existeSuperposicion(usuario.id(), sesion.inicio(), sesion.fin(), id)) {
+                    throw conflicto("El horario se superpone con otra sesión asignada");
                 }
                 yield AccionAuditada.SESION_INICIADA;
             }
@@ -207,18 +235,115 @@ public class OperacionesService {
     @Transactional
     public Sesion registrar(Usuario usuario, UUID id, RegistroRequest registro) {
         exigir(usuario, Rol.OBSERVADOR);
-        Estado estado = bloquearPropia(usuario, id).estado();
+        var sesion = bloquearPropia(usuario, id);
         OperacionesRepository.RegistroGuardado anterior = datos.registro(registro.id());
         if (anterior != null) {
-            if (!anterior.sesionId().equals(id) || anterior.categoria() != registro.categoria()) {
+            if (!anterior.sesionId().equals(id) || anterior.categoria() != registro.categoria()
+                    || anterior.rangoEdad() != registro.rangoEdad()) {
                 throw conflicto("El identificador del registro ya está en uso");
             }
         } else {
-            comprobarEstado(estado, Estado.EN_CURSO);
-            datos.insertarRegistro(id, registro);
-            datos.actualizarEstado(id, estado, OffsetDateTime.now(reloj));
+            OffsetDateTime ahora = OffsetDateTime.now(reloj);
+            comprobarHoraInicio(sesion.inicio(), ahora);
+            comprobarEstado(sesion.estado(), Estado.EN_CURSO);
+            if (registro.categoria() == Categoria.VISITA && registro.rangoEdad() == null) {
+                throw invalido("Debes seleccionar un rango de edad");
+            }
+            datos.insertarRegistro(id, registro, ahora);
+            datos.actualizarEstado(id, sesion.estado(), ahora);
         }
         return datos.sesion(id);
+    }
+
+    @Transactional
+    public Comprador registrarComprador(Usuario usuario, CompradorRequest solicitud) {
+        exigir(usuario, Rol.CAJERO);
+        var guardado = datos.guardarComprador(usuario.id(), solicitud, OffsetDateTime.now(reloj));
+        if (guardado.cajeroId() == null || guardado.cajeroId() != usuario.id()
+                || guardado.rangoEdad() != solicitud.rangoEdad()) {
+            throw conflicto("El identificador del comprador ya está en uso");
+        }
+        return new Comprador(solicitud.id(), usuario.id(), guardado.rangoEdad(), guardado.registrada());
+    }
+
+    public ConteoCaja conteoCaja(Usuario usuario, LocalDate fecha) {
+        exigir(usuario, Rol.CAJERO);
+        LocalDate dia = fecha == null ? LocalDate.now(reloj) : fecha;
+        var conteo = compras(dia, usuario.id());
+        var rangos = Arrays.stream(RangoEdad.values())
+                .map(rango -> new ConteoCaja.Rango(rango, conteo.getOrDefault(rango, 0L)))
+                .toList();
+        return new ConteoCaja(dia, calendario.getId(), usuario.id(),
+                rangos.stream().mapToLong(ConteoCaja.Rango::compradores).sum(), rangos);
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public EstadisticaDiaria estadisticaDiaria(Usuario usuario, LocalDate fecha) {
+        exigir(usuario, Rol.ADMINISTRADOR, Rol.SUPERVISOR);
+        LocalDate dia = fecha == null ? LocalDate.now(reloj) : fecha;
+        return estadisticaDiaria(dia, datos.observacionesDelDia(inicioDia(dia), inicioDia(dia.plusDays(1))));
+    }
+
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public DashboardCaja dashboardCaja(Usuario usuario) {
+        exigir(usuario, Rol.CAJERO);
+        LocalDate dia = LocalDate.now(reloj);
+        OffsetDateTime desde = inicioDia(dia);
+        OffsetDateTime hasta = inicioDia(dia.plusDays(1));
+        var observaciones = datos.observacionesDelDia(desde, hasta);
+        var estadistica = estadisticaDiaria(dia, observaciones);
+        var sesiones = datos.sesionesDeJornada(desde, hasta);
+        return new DashboardCaja(dia, calendario.getId(), sesiones.realizadas(), sesiones.enCurso(),
+                estadistica.totalPersonasRegistradas(), estadistica.totalVisitas(), estadistica.totalTransito(),
+                estadistica.totalNoDeterminados(),
+                estadistica.totalCompradores(), estadistica.totalNoCompradoresEstimados(),
+                conteoCaja(usuario, dia).totalCompradores());
+    }
+
+    private EstadisticaDiaria estadisticaDiaria(LocalDate dia,
+            List<OperacionesRepository.ObservacionesDelDia> observaciones) {
+        var visitas = new EnumMap<RangoEdad, Long>(RangoEdad.class);
+        long transito = 0;
+        long noDeterminados = 0;
+        long sinRango = 0;
+        for (var fila : observaciones) {
+            if (fila.categoria() == Categoria.TRANSITO) {
+                transito += fila.cantidad();
+            } else if (fila.categoria() == Categoria.NO_DETERMINADO) {
+                noDeterminados += fila.cantidad();
+            } else if (fila.rango() == null) {
+                sinRango += fila.cantidad();
+            } else {
+                visitas.put(fila.rango(), fila.cantidad());
+            }
+        }
+
+        var compras = compras(dia, null);
+        var edades = Arrays.stream(RangoEdad.values()).map(rango -> {
+            long observadas = visitas.getOrDefault(rango, 0L);
+            long compradores = compras.getOrDefault(rango, 0L);
+            return new EstadisticaDiaria.Rango(rango, observadas, compradores,
+                    Math.max(0, observadas - compradores), compradores > observadas);
+        }).toList();
+
+        long totalVisitas = sinRango + edades.stream().mapToLong(EstadisticaDiaria.Rango::visitas).sum();
+        long totalCompras = edades.stream().mapToLong(EstadisticaDiaria.Rango::compradores).sum();
+        return new EstadisticaDiaria(dia, calendario.getId(), totalVisitas + transito + noDeterminados,
+                totalVisitas, transito, noDeterminados, totalCompras,
+                Math.max(0, totalVisitas - totalCompras), sinRango,
+                edades.stream().anyMatch(EstadisticaDiaria.Rango::inconsistenciaConteo), edades);
+    }
+
+    private Map<RangoEdad, Long> compras(LocalDate dia, Long cajeroId) {
+        return datos.compradoresDelDia(inicioDia(dia), inicioDia(dia.plusDays(1)), cajeroId).stream()
+                .collect(Collectors.toMap(ConteoCaja.Rango::rangoEdad, ConteoCaja.Rango::compradores));
+    }
+
+    private OffsetDateTime inicioDia(LocalDate dia) {
+        if (dia.getYear() < 1001 || dia.getYear() > 9998) {
+            throw invalido("La fecha está fuera del intervalo permitido");
+        }
+        return dia.atStartOfDay(calendario).toOffsetDateTime();
     }
 
     public List<Actividad> actividad(Usuario usuario) {
@@ -226,6 +351,7 @@ public class OperacionesService {
         return auditoria.recientes();
     }
 
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
     public Dashboard dashboard(Usuario usuario) {
         List<Sesion> sesiones = sesiones(usuario, false);
         Map<Estado, Integer> estados = sesiones.stream()
@@ -233,7 +359,31 @@ public class OperacionesService {
 
         boolean administrador = usuario.rol() == Rol.ADMINISTRADOR;
         boolean supervisor = usuario.rol() == Rol.SUPERVISOR;
-        List<Usuario> activos = administrador ? identidad.usuariosActivos() : List.of();
+        List<Usuario> usuarios = administrador ? identidad.usuarios() : List.of();
+        List<Usuario> activos = usuarios.stream().filter(Usuario::activo).toList();
+        List<Acceso> accesos = administrador ? datos.accesos(false) : List.of();
+        int accesosActivos = (int) accesos.stream().filter(Acceso::activo).count();
+
+        LocalDate dia = LocalDate.now(reloj);
+        Dashboard.Jornada jornada = null;
+        if (administrador || supervisor) {
+            Map<Estado, Long> estadosDelDia = sesiones.stream()
+                    .filter(s -> s.inicio().atZoneSameInstant(calendario).toLocalDate().equals(dia))
+                    .collect(Collectors.groupingBy(Sesion::estado, Collectors.counting()));
+            jornada = new Dashboard.Jornada(
+                    estadisticaDiaria(dia, datos.observacionesDelDia(inicioDia(dia), inicioDia(dia.plusDays(1)))),
+                    estadosDelDia.getOrDefault(Estado.PROGRAMADA, 0L), estadosDelDia.getOrDefault(Estado.EN_CURSO, 0L),
+                    estadosDelDia.getOrDefault(Estado.FINALIZADA, 0L));
+        }
+
+        Dashboard.Directorio directorio = null;
+        if (administrador) {
+            Map<Rol, Long> porRol = usuarios.stream().collect(Collectors.groupingBy(Usuario::rol, Collectors.counting()));
+            directorio = new Dashboard.Directorio(porRol.getOrDefault(Rol.ADMINISTRADOR, 0L),
+                    porRol.getOrDefault(Rol.SUPERVISOR, 0L), porRol.getOrDefault(Rol.OBSERVADOR, 0L),
+                    porRol.getOrDefault(Rol.CAJERO, 0L), activos.size(), usuarios.size() - activos.size(),
+                    accesosActivos, accesos.size() - accesosActivos);
+        }
 
         return new Dashboard(
                 sesiones.size(),
@@ -247,11 +397,12 @@ public class OperacionesService {
                 administrador ? activos.size() : null,
                 administrador ? (int) activos.stream().filter(activo -> activo.rol() == Rol.OBSERVADOR).count() : null,
                 administrador ? (int) activos.stream().filter(activo -> activo.rol() == Rol.SUPERVISOR).count() : null,
-                administrador ? datos.accesos(true).size() : null,
+                administrador ? accesosActivos : null,
                 administrador ? sesiones.stream()
                         .sorted(Comparator.comparing(Sesion::actualizada).reversed())
                         .limit(10)
-                        .toList() : List.of()
+                        .toList() : List.of(),
+                jornada, directorio
         );
     }
 
@@ -289,10 +440,10 @@ public class OperacionesService {
         return hora.atOffset(desfases.getFirst());
     }
 
-    private boolean hayCruceDeHorario(long observadorId, UUID id, OffsetDateTime inicio, OffsetDateTime fin) {
-        OffsetDateTime inicioConPausa = inicio.minusMinutes(PAUSA_MINUTOS);
-        OffsetDateTime finConPausa = fin.plusMinutes(PAUSA_MINUTOS);
-        return datos.existeSuperposicion(observadorId, inicioConPausa, finConPausa, id);
+    private void comprobarHoraInicio(OffsetDateTime inicio, OffsetDateTime ahora) {
+        if (ahora.isBefore(inicio)) {
+            throw conflicto("La sesión comienza a las " + inicio.atZoneSameInstant(calendario).format(HORA));
+        }
     }
 
     private void validarHorario(Configuracion horario, OffsetDateTime inicio, OffsetDateTime fin, OffsetDateTime ahora) {

@@ -5,6 +5,7 @@ import static org.mockito.ArgumentMatchers.*;
 import static org.mockito.Mockito.*;
 
 import cl.duocuc.rinconsur.auth.client.UsuarioClient;
+import cl.duocuc.rinconsur.auth.client.CorreoClient;
 import cl.duocuc.rinconsur.auth.data.entity.CredencialEntity;
 import cl.duocuc.rinconsur.auth.data.repository.CredencialRepository;
 import cl.duocuc.rinconsur.auth.dto.*;
@@ -19,6 +20,7 @@ import org.springframework.security.crypto.password.PasswordEncoder;
 
 class AuthServiceTest {
     private final CredencialRepository datos = mock(CredencialRepository.class);
+    private final CorreoClient correo = mock(CorreoClient.class);
     private final UsuarioClient usuarios = mock(UsuarioClient.class);
     private final PasswordEncoder codificadorContrasenas = mock(PasswordEncoder.class);
     private final JwtService jwt = mock(JwtService.class);
@@ -31,7 +33,7 @@ class AuthServiceTest {
     void preparar() {
         when(codificadorContrasenas.encode(anyString())).thenReturn("hash");
         autenticacion = new AuthService(datos, usuarios, codificadorContrasenas, jwt);
-        cuentas = new CuentasService(autenticacion, usuarios);
+        cuentas = new CuentasService(autenticacion, usuarios, correo);
         when(usuarios.obtenerPorId(1L)).thenReturn(admin);
         when(usuarios.obtenerPorCorreo(admin.correo())).thenReturn(admin);
     }
@@ -39,10 +41,11 @@ class AuthServiceTest {
     @Test
     void autenticaSoloConHashCorrectoYVersionVigente() {
         when(datos.findByUsuarioId(1)).thenReturn(new CredencialEntity(10L, 1, "almacenado", 2L));
-        when(codificadorContrasenas.matches(clave, "almacenado")).thenReturn(true);
+        String claveAnterior = "legado";
+        when(codificadorContrasenas.matches(claveAnterior, "almacenado")).thenReturn(true);
         var esperado = new LoginResponse("token-prueba", 900, admin);
         when(jwt.crearToken(admin, 2L)).thenReturn(esperado);
-        assertEquals(esperado, autenticacion.login(new LoginRequest(admin.correo(), clave)));
+        assertEquals(esperado, autenticacion.login(new LoginRequest(admin.correo(), claveAnterior)));
         assertThrows(CredencialesInvalidasException.class, () -> autenticacion.login(new LoginRequest(admin.correo(), "otra")));
     }
 
@@ -61,7 +64,9 @@ class AuthServiceTest {
         assertEquals(1, autenticacion.crearCredencial(new CredencialRequest(1, clave)).usuarioId());
         verify(datos).saveAndFlush(argThat(c -> c.getUsuarioId() == 1 && c.getContrasenaHash().equals("hash")));
         assertThrows(ContrasenaInvalidaException.class, () -> autenticacion.validarContrasenaNueva("ñ".repeat(37)));
-        assertThrows(ContrasenaInvalidaException.class, () -> autenticacion.validarContrasenaNueva("       "));
+        assertThrows(ErrorCuenta.class, () -> autenticacion.validarContrasenaNueva("       "));
+        assertThrows(ErrorCuenta.class, () -> autenticacion.validarContrasenaNueva("Prueba1!"));
+        assertThrows(ErrorCuenta.class, () -> autenticacion.validarContrasenaNueva("prueba12!"));
         when(datos.existsByUsuarioId(1)).thenReturn(true);
         assertThrows(CredencialExistenteException.class, () -> autenticacion.crearCredencial(new CredencialRequest(1, clave)));
     }
@@ -70,20 +75,25 @@ class AuthServiceTest {
     void impideQueElAdministradorDesactiveSuPropiaCuentaOQuiteSuRol() {
         assertEquals(HttpStatus.CONFLICT, assertThrows(ErrorCuenta.class, () -> cuentas.estado("1", 1, false)).getEstado());
         assertEquals(HttpStatus.CONFLICT, assertThrows(ErrorCuenta.class, () ->
-            cuentas.editar("1", 1, new UsuarioDatos("Admin", admin.correo(), RolCuenta.OBSERVADOR, null))).getEstado());
+            cuentas.editar("1", 1, new UsuarioDatos("Admin", admin.correo(), RolCuenta.OBSERVADOR, "Pérez", null))).getEstado());
     }
 
     @Test
     void activaNuevoUsuarioDespuesDeGuardarCredencial() {
         var inactivo = new UsuarioResponse(2, "Ana", "ana@example.test", "OBSERVADOR", false);
         var activo = new UsuarioResponse(2, "Ana", "ana@example.test", "OBSERVADOR", true);
-        var interno = new UsuarioInterno("Ana", "ana@example.test", RolCuenta.OBSERVADOR, false);
+        var interno = new UsuarioInterno("Ana", "ana@example.test", RolCuenta.OBSERVADOR, false, "Pérez", true, null);
         when(usuarios.crear(interno, 1)).thenReturn(inactivo);
-        when(usuarios.estado(2, true, 1)).thenReturn(activo);
-        assertTrue(cuentas.crear("1", new UsuarioDatos("Ana", "ana@example.test", RolCuenta.OBSERVADOR, clave)).activo());
-        var orden = inOrder(usuarios, datos);
+        when(usuarios.confirmarAlta(2, 1)).thenReturn(activo);
+        assertTrue(cuentas.crear("1", new UsuarioDatos("Ana", "ana@example.test", RolCuenta.OBSERVADOR, "Pérez", null)).activo());
+        var orden = inOrder(usuarios, datos, correo);
         orden.verify(usuarios).crear(interno, 1);
         orden.verify(datos).saveAndFlush(any(CredencialEntity.class));
-        orden.verify(usuarios).estado(2, true, 1);
+        var claveEnviada = org.mockito.ArgumentCaptor.forClass(String.class);
+        orden.verify(correo).enviarTemporal(eq(inactivo.correo()), claveEnviada.capture());
+        autenticacion.validarContrasenaNueva(claveEnviada.getValue());
+        assertEquals(8, claveEnviada.getValue().length());
+        assertTrue(claveEnviada.getValue().chars().anyMatch(Character::isLowerCase));
+        orden.verify(usuarios).confirmarAlta(2, 1);
     }
 }

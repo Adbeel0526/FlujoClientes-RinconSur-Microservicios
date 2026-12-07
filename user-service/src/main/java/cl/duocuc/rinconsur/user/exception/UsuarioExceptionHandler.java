@@ -21,10 +21,16 @@ import jakarta.validation.ConstraintViolationException;
 public class UsuarioExceptionHandler {
 
     @ExceptionHandler(IllegalArgumentException.class)
-    public ResponseEntity<ErrorResponse> datosInvalidos() {
+    public ResponseEntity<ErrorResponse> datosInvalidos(IllegalArgumentException error) {
         return ResponseEntity
                 .badRequest()
-                .body(new ErrorResponse("La solicitud contiene datos inválidos", Map.of()));
+                .body(new ErrorResponse(Objects.requireNonNullElse(error.getMessage(), "La solicitud contiene datos inválidos"), Map.of()));
+    }
+
+    @ExceptionHandler(org.springframework.web.server.ResponseStatusException.class)
+    public ResponseEntity<ErrorResponse> errorDeOperacion(org.springframework.web.server.ResponseStatusException error) {
+        return ResponseEntity.status(error.getStatusCode())
+                .body(new ErrorResponse(error.getReason(), Map.of()));
     }
 
     @ExceptionHandler(UsuarioNoEncontradoException.class)

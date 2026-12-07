@@ -14,13 +14,14 @@ import cl.duocuc.rinconsur.auth.service.*;
 
 class FlujoContrasenasTest {
     private static final String DIRECCION = "eva@example.org";
-    private static final String CODIGO = "ab".repeat(32);
+    private static final String CODIGO = "012345";
     private final AuthService auth = mock(AuthService.class);
     private final UsuarioClient usuarios = mock(UsuarioClient.class);
     private final CorreoClient correo = mock(CorreoClient.class);
     private final CambiosContrasena cambios = mock(CambiosContrasena.class);
     private final ContrasenasController controller =
-            new ContrasenasController(new ContrasenasService(auth, usuarios, correo, cambios));
+            new ContrasenasController(new ContrasenasService(auth, usuarios, correo, cambios),
+                    mock(LimitesRecuperacion.class), Runnable::run);
 
     @Test
     void enviaElCodigoSoloCuandoSeEmiteParaUnaCuentaActiva() {

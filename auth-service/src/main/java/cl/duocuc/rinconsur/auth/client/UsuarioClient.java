@@ -14,7 +14,6 @@ import org.springframework.web.reactive.function.client.WebClientException;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
 
 import cl.duocuc.rinconsur.auth.dto.ActividadCuenta;
-import cl.duocuc.rinconsur.auth.dto.EstadoCuenta;
 import cl.duocuc.rinconsur.auth.dto.PaginaCuentas;
 import cl.duocuc.rinconsur.auth.dto.PerfilCuenta;
 import cl.duocuc.rinconsur.auth.dto.PerfilDatos;
@@ -56,9 +55,27 @@ public class UsuarioClient {
         return consultar(usuarios.get().uri("/internal/users/{id}", id), UsuarioResponse.class);
     }
 
-    public PaginaCuentas listar(int pagina) {
-        return consultar(usuarios.get().uri("/internal/users?pagina={pagina}&cantidad=20", pagina),
-                PaginaCuentas.class);
+    public PaginaCuentas listar(int pagina, String buscar, cl.duocuc.rinconsur.auth.dto.RolCuenta rol, Boolean activo) {
+        return consultar(usuarios.get().uri(uri -> {
+            var consulta = uri.path("/internal/users").queryParam("pagina", pagina).queryParam("cantidad", 20);
+            var parametros = new java.util.HashMap<String, Object>();
+            if (buscar != null && !buscar.isBlank()) {
+                consulta.queryParam("buscar", "{buscar}");
+                parametros.put("buscar", buscar.strip());
+            }
+            if (rol != null) {
+                consulta.queryParam("rol", rol.name());
+            }
+            if (activo != null) {
+                consulta.queryParam("activo", activo);
+            }
+            return consulta.build(parametros);
+        }), PaginaCuentas.class);
+    }
+
+    public void eliminar(long id, long actor) {
+        consultar(usuarios.delete().uri("/internal/users/{id}", id)
+                .header("X-Actor-Id", Long.toString(actor)).retrieve().toBodilessEntity());
     }
 
     public UsuarioResponse crear(UsuarioInterno datos, long actor) {
@@ -78,11 +95,19 @@ public class UsuarioClient {
     }
 
     public UsuarioResponse estado(long id, boolean activo, long actor) {
+        return cambiarEstado(id, activo, actor, false);
+    }
+
+    public UsuarioResponse confirmarAlta(long id, long actor) {
+        return cambiarEstado(id, true, actor, true);
+    }
+
+    private UsuarioResponse cambiarEstado(long id, boolean activo, long actor, boolean confirmarAlta) {
         return consultar(usuarios
                 .patch()
                 .uri("/internal/users/{id}/estado", id)
                 .header("X-Actor-Id", Long.toString(actor))
-                .bodyValue(new EstadoCuenta(activo)), UsuarioResponse.class);
+                .bodyValue(java.util.Map.of("activo", activo, "confirmarAlta", confirmarAlta)), UsuarioResponse.class);
     }
 
     public List<ActividadCuenta> actividad() {
@@ -115,10 +140,18 @@ public class UsuarioClient {
                     .orElseThrow(UsuariosNoDisponibleException::new);
         } catch (WebClientResponseException error) {
             throw switch (error.getStatusCode().value()) {
-                case 400 -> new ErrorCuenta(HttpStatus.BAD_REQUEST, "Revisa los datos ingresados");
+                case 400 -> {
+                    var detalle = error.getResponseBodyAs(cl.duocuc.rinconsur.auth.exception.ErrorResponse.class);
+                    yield new ErrorCuenta(HttpStatus.BAD_REQUEST,
+                            detalle == null ? "Revisa los datos ingresados" : detalle.mensaje());
+                }
                 case 404 -> new UsuarioNoEncontradoException();
-                case 409 ->
-                    new ErrorCuenta(HttpStatus.CONFLICT, "El correo ya está registrado o la cuenta cambió");
+                case 403, 409 -> {
+                    HttpStatus estado = HttpStatus.valueOf(error.getStatusCode().value());
+                    var detalle = error.getResponseBodyAs(cl.duocuc.rinconsur.auth.exception.ErrorResponse.class);
+                    yield new ErrorCuenta(estado, detalle == null ? "La operación entra en conflicto o no está permitida"
+                            : detalle.mensaje());
+                }
                 default -> new UsuariosNoDisponibleException();
             };
         } catch (WebClientException error) {

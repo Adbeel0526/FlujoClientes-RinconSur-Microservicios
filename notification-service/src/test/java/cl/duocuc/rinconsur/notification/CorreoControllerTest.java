@@ -16,7 +16,7 @@ import org.springframework.test.web.servlet.setup.MockMvcBuilders;
 class CorreoControllerTest {
     private static final String RUTA = "/internal/notifications/password-reset";
     private static final String TOKEN = "token-interno-exclusivo-para-pruebas";
-    private static final String CODIGO = "a1".repeat(32);
+    private static final String CODIGO = "012345";
     private static final String SOLICITUD = """
             {"correo":"eva@example.org","codigo":"%s"}
             """.formatted(CODIGO);

@@ -3,6 +3,7 @@ package cl.duocuc.rinconsur.operations;
 public enum AccionAuditada {
     ACCESO_CREADO,
     ACCESO_ACTUALIZADO,
+    ACCESO_ELIMINADO,
     CONFIGURACION_ACTUALIZADA,
     SESION_PROGRAMADA,
     SESION_REPROGRAMADA,

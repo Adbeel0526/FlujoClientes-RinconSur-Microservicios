@@ -6,7 +6,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public record RestablecerContrasena(
-        @Pattern(regexp = "[a-f0-9]{64}")
+        @Pattern(regexp = "[0-9]{6}")
         @NotNull
         String codigo,
         @NotBlank

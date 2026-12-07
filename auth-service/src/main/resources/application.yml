@@ -30,6 +30,8 @@ management:
 seguridad:
   interna:
     token: ${INTERNAL_SERVICE_TOKEN}
+  recuperacion:
+    secreto: ${RECOVERY_CODE_SECRET:${INTERNAL_SERVICE_TOKEN}}
 
 jwt:
   clave-publica: ${JWT_PUBLIC_KEY}

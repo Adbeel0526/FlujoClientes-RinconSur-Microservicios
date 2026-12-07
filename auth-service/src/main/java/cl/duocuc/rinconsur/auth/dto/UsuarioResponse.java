@@ -7,5 +7,9 @@ public record UsuarioResponse(
         @NotNull String nombre,
         @NotNull String correo,
         @NotNull String rol,
-        boolean activo) {
+        boolean activo,
+        String apellido) {
+    public UsuarioResponse(long id, String nombre, String correo, String rol, boolean activo) {
+        this(id, nombre, correo, rol, activo, "");
+    }
 }

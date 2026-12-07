@@ -2,5 +2,8 @@ package cl.duocuc.rinconsur.user.model;
 
 public enum Rol {
 
-    ADMINISTRADOR, SUPERVISOR, OBSERVADOR
+    ADMINISTRADOR,
+    SUPERVISOR,
+    OBSERVADOR,
+    CAJERO
 }

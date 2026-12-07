@@ -9,5 +9,6 @@ public record UsuarioResponse(
         @NotNull String nombre,
         @NotNull String correo,
         @NotNull Rol rol,
-        boolean activo) {
+        boolean activo,
+        String apellido) {
 }

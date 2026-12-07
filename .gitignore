@@ -8,5 +8,7 @@
 *.p12
 *.pfx
 __pycache__/
+/var/profile-photos/
+
 .local/
 .DS_Store

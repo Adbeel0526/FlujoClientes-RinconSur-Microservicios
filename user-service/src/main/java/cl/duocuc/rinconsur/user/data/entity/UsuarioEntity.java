@@ -44,6 +44,39 @@ public class UsuarioEntity {
     @Column(columnDefinition = "MEDIUMTEXT")
     private String foto;
 
+    @Column(name = "foto_archivo", length = 40)
+    private String fotoArchivo;
+
+    @Column(name = "alta_pendiente", nullable = false)
+    private boolean altaPendiente;
+
+    public String getFotoArchivo() {
+        return fotoArchivo;
+    }
+
+    public void setFotoArchivo(String fotoArchivo) {
+        this.fotoArchivo = fotoArchivo;
+    }
+
+    public boolean isAltaPendiente() {
+        return altaPendiente;
+    }
+
+    public void setAltaPendiente(boolean altaPendiente) {
+        this.altaPendiente = altaPendiente;
+    }
+
+    @Column(nullable = false)
+    private boolean eliminado;
+
+    public boolean isEliminado() {
+        return eliminado;
+    }
+
+    public void setEliminado(boolean eliminado) {
+        this.eliminado = eliminado;
+    }
+
     @Version
     @Column(nullable = false)
     private Long version;

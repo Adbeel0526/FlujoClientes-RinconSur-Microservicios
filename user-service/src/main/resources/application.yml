@@ -34,3 +34,7 @@ eureka:
     registry-fetch-interval-seconds: 5
     service-url:
       defaultZone: ${EUREKA_URL:http://127.0.0.1:8761/eureka/}
+
+perfil:
+  fotos:
+    directorio: ${PROFILE_PHOTOS_DIR:./var/profile-photos}

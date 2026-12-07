@@ -26,5 +26,21 @@ class ApiGatewayApplicationTest {
         assertThatThrownBy(() -> mvc.perform(post("/api/v1/auth/login")))
                 .hasRootCauseInstanceOf(HttpServerErrorException.class)
                 .hasRootCauseMessage("503 Unable to find instance for auth-service");
+
+        assertThatThrownBy(() -> mvc.perform(post("/api/v1/operations/compradores")))
+                .hasRootCauseInstanceOf(HttpServerErrorException.class)
+                .hasRootCauseMessage("503 Unable to find instance for operations-service");
+        assertThatThrownBy(() -> mvc.perform(get("/api/v1/operations/compradores/dashboard")))
+                .hasRootCauseInstanceOf(HttpServerErrorException.class)
+                .hasRootCauseMessage("503 Unable to find instance for operations-service");
+        assertThatThrownBy(() -> mvc.perform(delete("/api/v1/auth/admin/usuarios/2")))
+                .hasRootCauseInstanceOf(HttpServerErrorException.class)
+                .hasRootCauseMessage("503 Unable to find instance for auth-service");
+        assertThatThrownBy(() -> mvc.perform(delete("/api/v1/operations/accesos/123")))
+                .hasRootCauseInstanceOf(HttpServerErrorException.class)
+                .hasRootCauseMessage("503 Unable to find instance for operations-service");
+        assertThatThrownBy(() -> mvc.perform(put("/api/v1/auth/perfil")))
+                .hasRootCauseInstanceOf(HttpServerErrorException.class)
+                .hasRootCauseMessage("503 Unable to find instance for auth-service");
     }
 }

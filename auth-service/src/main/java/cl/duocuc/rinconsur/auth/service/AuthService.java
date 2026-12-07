@@ -2,6 +2,12 @@ package cl.duocuc.rinconsur.auth.service;
 
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
+import java.security.SecureRandom;
+
+import org.springframework.http.HttpStatus;
+import cl.duocuc.rinconsur.auth.dto.UsuarioResponse;
+import cl.duocuc.rinconsur.auth.client.CorreoClient;
+import cl.duocuc.rinconsur.auth.exception.ErrorCuenta;
 
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
@@ -14,7 +20,6 @@ import cl.duocuc.rinconsur.auth.dto.CredencialRequest;
 import cl.duocuc.rinconsur.auth.dto.CredencialResponse;
 import cl.duocuc.rinconsur.auth.dto.LoginRequest;
 import cl.duocuc.rinconsur.auth.dto.LoginResponse;
-import cl.duocuc.rinconsur.auth.dto.UsuarioResponse;
 import cl.duocuc.rinconsur.auth.exception.ContrasenaInvalidaException;
 import cl.duocuc.rinconsur.auth.exception.CredencialExistenteException;
 import cl.duocuc.rinconsur.auth.exception.CredencialesInvalidasException;
@@ -29,6 +34,7 @@ public class AuthService {
     private final PasswordEncoder codificadorContrasenas;
     private final JwtService servicioJwt;
     private final String hashSimulado;
+    private final SecureRandom aleatorio = new SecureRandom();
 
     public AuthService(
             CredencialRepository repositorio,
@@ -67,9 +73,22 @@ public class AuthService {
 
     public void validarContrasenaNueva(String contrasena) {
         this.validarContrasena(contrasena);
-        if (contrasena.isBlank() || contrasena.length() < 8) {
-            throw new ContrasenaInvalidaException();
+        if (contrasena.codePointCount(0, contrasena.length()) < 8
+                || contrasena.codePoints().noneMatch(Character::isUpperCase)
+                || contrasena.codePoints().filter(Character::isDigit).limit(2).count() < 2) {
+            throw new ErrorCuenta(HttpStatus.BAD_REQUEST,
+                    "La nueva contraseña debe tener al menos 8 caracteres, una mayúscula y dos números");
         }
+    }
+
+    @Transactional
+    public void entregarCredencialInicial(UsuarioResponse usuario, CorreoClient correo) {
+        if (repositorio.existsByUsuarioId(usuario.id())) {
+            return;
+        }
+        String clave = generarTemporal();
+        guardarCredencial(usuario.id(), clave);
+        correo.enviarTemporal(usuario.correo(), clave);
     }
 
     @Transactional(readOnly = true)
@@ -109,6 +128,19 @@ public class AuthService {
         } catch (NumberFormatException | UsuarioNoEncontradoException error) {
             throw new CredencialesInvalidasException();
         }
+    }
+
+    private String generarTemporal() {
+        String alfabeto = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
+        String clave;
+        do {
+            clave = aleatorio.ints(8, 0, alfabeto.length())
+                    .mapToObj(indice -> String.valueOf(alfabeto.charAt(indice)))
+                    .collect(java.util.stream.Collectors.joining());
+        } while (clave.chars().noneMatch(Character::isUpperCase)
+                || clave.chars().noneMatch(Character::isLowerCase)
+                || clave.chars().filter(Character::isDigit).count() < 2);
+        return clave;
     }
 
     private String generarHash(String contrasena) {

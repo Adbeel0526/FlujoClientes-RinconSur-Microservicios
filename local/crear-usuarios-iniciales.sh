@@ -20,12 +20,12 @@ RUTA_USUARIOS = "/internal/users"
 
 CUENTAS = (
     ("Administrador", "admin@rincon.cl", "ADMINISTRADOR"),
-    ("Supervisor 1", "supervisor1@rincon.cl", "SUPERVISOR"),
-    ("Supervisor 2", "supervisor2@rincon.cl", "SUPERVISOR"),
-    ("Supervisor 3", "supervisor3@rincon.cl", "SUPERVISOR"),
-    ("Observador 1", "observador1@rincon.cl", "OBSERVADOR"),
-    ("Observador 2", "observador2@rincon.cl", "OBSERVADOR"),
-    ("Observador 3", "observador3@rincon.cl", "OBSERVADOR"),
+    ("Supervisor Uno", "supervisor1@rincon.cl", "SUPERVISOR"),
+    ("Supervisor Dos", "supervisor2@rincon.cl", "SUPERVISOR"),
+    ("Supervisor Tres", "supervisor3@rincon.cl", "SUPERVISOR"),
+    ("Observador Uno", "observador1@rincon.cl", "OBSERVADOR"),
+    ("Observador Dos", "observador2@rincon.cl", "OBSERVADOR"),
+    ("Observador Tres", "observador3@rincon.cl", "OBSERVADOR"),
 )
 
 
@@ -135,7 +135,7 @@ def inicializar(creadas, existentes):
         try:
             usuario = solicitar(
                 USUARIOS, RUTA_USUARIOS, 201, token=token,
-                datos={"nombre": nombre, "correo": correo, "rol": rol, "activo": True},
+                datos={"nombre": nombre, "apellido": "Inicial", "correo": correo, "rol": rol, "activo": True},
             )
         except ErrorInicializacion as error:
             raise ErrorInicializacion(f"No se pudo confirmar la creación de {correo}. {error}") from None

@@ -16,7 +16,7 @@ import org.springframework.web.server.ResponseStatusException;
 
 class CorreoRecuperacionTest {
     private final String token = "token-local-de-prueba-de-32-caracteres";
-    private final SolicitudCorreo solicitud = new SolicitudCorreo("observador@example.test", "a1".repeat(32));
+    private final SolicitudCorreo solicitud = new SolicitudCorreo("observador@example.test", "012345");
     private final JavaMailSender remitente = mock(JavaMailSender.class);
 
     @Test
@@ -26,6 +26,17 @@ class CorreoRecuperacionTest {
         verify(remitente).send(captura.capture());
         assertThat(captura.getValue().getTo()).containsExactly(solicitud.correo());
         assertThat(captura.getValue().getText()).contains(solicitud.codigo()).doesNotContain(token);
+    }
+
+    @Test
+    void entregaLaTemporalConAsuntoDeAlta() {
+        var temporal = new SolicitudTemporal("empleado@example.test", "aBC23k9Q");
+        servicio("smtp.example.test").enviarTemporal(token, temporal);
+        var captura = ArgumentCaptor.forClass(SimpleMailMessage.class);
+        verify(remitente).send(captura.capture());
+        assertThat(captura.getValue().getTo()).containsExactly(temporal.correo());
+        assertThat(captura.getValue().getSubject()).contains("cuenta");
+        assertThat(captura.getValue().getText()).contains(temporal.contrasena());
     }
 
     @Test

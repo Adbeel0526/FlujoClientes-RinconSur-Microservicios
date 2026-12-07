@@ -5,7 +5,12 @@ import java.util.List;
 
 import org.springframework.http.ResponseEntity;
 import org.springframework.validation.annotation.Validated;
+import org.springframework.web.bind.annotation.DeleteMapping;
+import org.springframework.web.bind.annotation.ResponseStatus;
+import org.springframework.http.HttpStatus;
 import org.springframework.web.bind.annotation.GetMapping;
+import cl.duocuc.rinconsur.user.model.Rol;
+import jakarta.validation.constraints.Size;
 import org.springframework.web.bind.annotation.PatchMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -63,8 +68,19 @@ public class UsuarioController {
             @Parameter(description = "Número de página, empezando en cero.")
             @RequestParam(defaultValue = "0") @Min(0L) int pagina,
             @Parameter(description = "Cantidad de usuarios por página, entre 1 y 100.")
-            @RequestParam(defaultValue = "20") @Min(1L) @Max(100L) int cantidad) {
-        return this.service.obtenerUsuarios(pagina, cantidad);
+            @RequestParam(defaultValue = "20") @Min(1L) @Max(100L) int cantidad,
+            @RequestParam(required = false) @Size(max = 254) String buscar,
+            @RequestParam(required = false) Rol rol,
+            @RequestParam(required = false) Boolean activo) {
+        return this.service.obtenerUsuarios(pagina, cantidad, buscar, rol, activo);
+    }
+
+    @Operation(summary = "Eliminar lógicamente un usuario", description = "Conserva el identificador y la auditoría.")
+    @DeleteMapping("/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void eliminarUsuario(@PathVariable @Positive long id,
+            @RequestHeader("X-Actor-Id") @Positive long actor) {
+        service.eliminarUsuario(id, actor);
     }
 
     @Operation(
@@ -205,6 +221,6 @@ public class UsuarioController {
             throw new IllegalArgumentException("Debes indicar si el usuario está activo");
         }
 
-        return service.cambiarEstado(id, activo, actor);
+        return service.cambiarEstado(id, activo, actor, Boolean.TRUE.equals(datos.confirmarAlta()));
     }
 }

@@ -1,0 +1,3 @@
+ALTER TABLE usuarios
+    ADD COLUMN foto_archivo VARCHAR(40),
+    ADD COLUMN alta_pendiente BOOLEAN NOT NULL DEFAULT FALSE;

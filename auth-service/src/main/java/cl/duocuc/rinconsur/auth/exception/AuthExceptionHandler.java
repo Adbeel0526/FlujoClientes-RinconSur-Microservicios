@@ -66,7 +66,13 @@ public class AuthExceptionHandler {
         return ResponseEntity.badRequest().body(new ErrorResponse("Revisa los datos ingresados", errores));
     }
 
-    @ExceptionHandler({HttpMessageNotReadableException.class, ContrasenaInvalidaException.class})
+    @ExceptionHandler(ContrasenaInvalidaException.class)
+    public ResponseEntity<ErrorResponse> contrasenaInvalida(ContrasenaInvalidaException error) {
+        return ResponseEntity.badRequest().body(new ErrorResponse(error.getMessage(), Map.of()));
+    }
+
+    @ExceptionHandler({HttpMessageNotReadableException.class,
+            org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class})
     public ResponseEntity<ErrorResponse> solicitudInvalida() {
         return ResponseEntity
                 .badRequest()

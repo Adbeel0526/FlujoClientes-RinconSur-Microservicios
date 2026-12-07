@@ -6,5 +6,8 @@ public record UsuarioInterno(
         @NotNull String nombre,
         @NotNull String correo,
         @NotNull RolCuenta rol,
-        Boolean activo) {
+        Boolean activo,
+        String apellido,
+        boolean altaPendiente,
+        String telefono) {
 }

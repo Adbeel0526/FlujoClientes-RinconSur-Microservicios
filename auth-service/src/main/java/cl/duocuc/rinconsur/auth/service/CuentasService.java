@@ -6,6 +6,7 @@ import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 
 import cl.duocuc.rinconsur.auth.client.UsuarioClient;
+import cl.duocuc.rinconsur.auth.client.CorreoClient;
 import cl.duocuc.rinconsur.auth.dto.ActividadCuenta;
 import cl.duocuc.rinconsur.auth.dto.PaginaCuentas;
 import cl.duocuc.rinconsur.auth.dto.PerfilCuenta;
@@ -22,34 +23,41 @@ public class CuentasService {
     private final AuthService autenticacion;
     private final UsuarioClient usuarios;
 
-    public CuentasService(AuthService autenticacion, UsuarioClient usuarios) {
+    private final CorreoClient correo;
+
+    public CuentasService(AuthService autenticacion, UsuarioClient usuarios, CorreoClient correo) {
         this.autenticacion = autenticacion;
         this.usuarios = usuarios;
+        this.correo = correo;
     }
 
-    public PaginaCuentas listar(String identificadorUsuario, int pagina) {
+    public PaginaCuentas listar(String identificadorUsuario, int pagina, String buscar, RolCuenta rol, Boolean activo) {
         this.administrador(identificadorUsuario);
         if (pagina < 0) {
             throw new ErrorCuenta(HttpStatus.BAD_REQUEST, "La página debe ser positiva o cero");
         }
 
-        return this.usuarios.listar(pagina);
+        if (buscar != null && buscar.length() > 254) {
+            throw new ErrorCuenta(HttpStatus.BAD_REQUEST, "La búsqueda no puede superar 254 caracteres");
+        }
+        return this.usuarios.listar(pagina, buscar, rol, activo);
+    }
+
+    public void eliminar(String identificadorUsuario, long id) {
+        long actor = administrador(identificadorUsuario);
+        if (actor == id) {
+            throw new ErrorCuenta(HttpStatus.CONFLICT, "No puedes eliminar tu propia cuenta");
+        }
+        usuarios.eliminar(id, actor);
     }
 
     public UsuarioResponse crear(String identificadorUsuario, UsuarioDatos datos) {
         long actor = this.administrador(identificadorUsuario);
-        String contrasena = datos.contrasena();
-
-        if (contrasena == null) {
-            throw new ErrorCuenta(HttpStatus.BAD_REQUEST, "Indica una contraseña inicial");
-        }
-
-        this.autenticacion.validarContrasenaNueva(contrasena);
-        UsuarioInterno solicitud = new UsuarioInterno(datos.nombre(), datos.correo(), datos.rol(), false);
+        UsuarioInterno solicitud = new UsuarioInterno(
+                datos.nombre(), datos.correo(), datos.rol(), false, datos.apellido(), true, datos.telefono());
         UsuarioResponse creado = this.usuarios.crear(solicitud, actor);
-
-        this.autenticacion.guardarCredencial(creado.id(), contrasena);
-        return this.usuarios.estado(creado.id(), true, actor);
+        this.autenticacion.entregarCredencialInicial(creado, correo);
+        return this.usuarios.confirmarAlta(creado.id(), actor);
     }
 
     public UsuarioResponse editar(String identificadorUsuario, long id, UsuarioDatos datos) {
@@ -58,7 +66,7 @@ public class CuentasService {
             throw new ErrorCuenta(HttpStatus.CONFLICT, "No puedes quitar tu propio rol de administrador");
         }
 
-        UsuarioInterno solicitud = new UsuarioInterno(datos.nombre(), datos.correo(), datos.rol(), null);
+        UsuarioInterno solicitud = new UsuarioInterno(datos.nombre(), datos.correo(), datos.rol(), null, datos.apellido(), false, datos.telefono());
         return this.usuarios.editar(id, solicitud, actor);
     }
 

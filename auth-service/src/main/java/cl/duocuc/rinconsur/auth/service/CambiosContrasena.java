@@ -1,8 +1,12 @@
 package cl.duocuc.rinconsur.auth.service;
 
 import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import java.security.GeneralSecurityException;
+import java.util.Locale;
+import javax.crypto.Mac;
+import javax.crypto.spec.SecretKeySpec;
+
+import org.springframework.beans.factory.annotation.Value;
 import java.security.SecureRandom;
 import java.time.Instant;
 import java.util.HexFormat;
@@ -30,16 +34,23 @@ public class CambiosContrasena {
     private final PasswordEncoder codificadorContrasenas;
     private final SecureRandom aleatorio = new SecureRandom();
     private final HexFormat formato = HexFormat.of();
+    private final SecretKeySpec claveRecuperacion;
 
     public CambiosContrasena(
             AuthService autenticacion,
             CredencialRepository credenciales,
             RecuperacionRepository recuperaciones,
-            PasswordEncoder codificadorContrasenas) {
+            PasswordEncoder codificadorContrasenas,
+            @Value("${seguridad.recuperacion.secreto}") String secreto) {
         this.autenticacion = autenticacion;
         this.credenciales = credenciales;
         this.recuperaciones = recuperaciones;
         this.codificadorContrasenas = codificadorContrasenas;
+        byte[] clave = secreto.getBytes(StandardCharsets.UTF_8);
+        if (clave.length < 32) {
+            throw new IllegalArgumentException("El secreto de recuperación requiere al menos 32 bytes");
+        }
+        claveRecuperacion = new SecretKeySpec(clave, "HmacSHA256");
     }
 
     @Transactional
@@ -54,11 +65,15 @@ public class CambiosContrasena {
             return null;
         }
 
-        byte[] bytes = new byte[32];
-        aleatorio.nextBytes(bytes);
-        String codigo = formato.formatHex(bytes);
-        recuperaciones.save(new RecuperacionEntity(usuarioId, huella(codigo), ahora));
-        return codigo;
+        for (int intento = 0; intento < 12; intento++) {
+            String codigo = String.format(Locale.ROOT, "%06d", aleatorio.nextInt(1_000_000));
+            String huella = huella(codigo);
+            if (recuperaciones.usuarioPorHuella(huella) == null) {
+                recuperaciones.saveAndFlush(new RecuperacionEntity(usuarioId, huella, ahora));
+                return codigo;
+            }
+        }
+        return null;
     }
 
     @Transactional
@@ -73,7 +88,7 @@ public class CambiosContrasena {
             throw new ErrorCuenta(HttpStatus.BAD_REQUEST, "La contraseña actual es incorrecta");
         }
 
-        credencial.setContrasenaHash(Objects.requireNonNull(codificadorContrasenas.encode(datos.nueva())));
+        guardarNueva(credencial, datos.nueva());
         recuperaciones.deleteById(usuarioId);
     }
 
@@ -91,26 +106,37 @@ public class CambiosContrasena {
         }
 
         RecuperacionEntity recuperacion = recuperaciones
-                .findById(id)
+                .buscarParaRestablecer(id)
                 .orElseThrow(this::invalido);
         if (!recuperacion.getHuella().equals(huella)
                 || !recuperacion.getEmitida().plusSeconds(900).isAfter(Instant.now())) {
             throw invalido();
         }
 
-        autenticacion.obtenerUsuarioActual(id.toString());
-        credencial.setContrasenaHash(Objects.requireNonNull(codificadorContrasenas.encode(datos.nueva())));
+        try {
+            autenticacion.obtenerUsuarioActual(id.toString());
+        } catch (cl.duocuc.rinconsur.auth.exception.CredencialesInvalidasException error) {
+            throw invalido();
+        }
+        guardarNueva(credencial, datos.nueva());
         recuperaciones.delete(recuperacion);
+    }
+
+    private void guardarNueva(CredencialEntity credencial, String nueva) {
+        if (codificadorContrasenas.matches(nueva, credencial.getContrasenaHash())) {
+            throw new ErrorCuenta(HttpStatus.BAD_REQUEST,
+                    "La nueva contraseña no puede ser igual a la contraseña actual");
+        }
+        credencial.setContrasenaHash(Objects.requireNonNull(codificadorContrasenas.encode(nueva)));
     }
 
     private String huella(String codigo) {
         try {
-            return formato
-                    .formatHex(MessageDigest
-                            .getInstance("SHA-256")
-                            .digest(codigo.getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException error) {
-            throw new IllegalStateException("SHA-256 no disponible", error);
+            Mac mac = Mac.getInstance("HmacSHA256");
+            mac.init(claveRecuperacion);
+            return formato.formatHex(mac.doFinal(codigo.getBytes(StandardCharsets.US_ASCII)));
+        } catch (GeneralSecurityException error) {
+            throw new IllegalStateException("No se pudo calcular la huella de recuperación", error);
         }
     }
 

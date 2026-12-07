@@ -1,6 +1,9 @@
 package cl.duocuc.rinconsur.operations;
 
+import java.time.LocalDate;
 import java.util.List;
+import org.springframework.format.annotation.DateTimeFormat;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import java.util.UUID;
 
 import org.springframework.http.HttpStatus;
@@ -38,7 +41,7 @@ public class OperacionesController {
 
     @Operation(
             summary = "Listar accesos",
-            description = "Muestra los accesos disponibles. El administrador también puede ver los inactivos.")
+            description = "Filtra por nombre y estado. El administrador también puede ver los accesos inactivos.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Lista de accesos disponible."),
             @ApiResponse(responseCode = "401", description = "Sesión ausente o inválida."),
@@ -46,10 +49,26 @@ public class OperacionesController {
     })
     @GetMapping("/accesos")
     public List<Acceso> accesos(
-            @RequestHeader(value = "Authorization", required = false) String token
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @RequestParam(required = false) String buscar,
+            @RequestParam(required = false) Boolean activo
     ) {
         Usuario usuario = identidad.autenticar(token);
-        return operaciones.accesos(usuario);
+        return operaciones.accesos(usuario, buscar, activo);
+    }
+
+    @Operation(summary = "Eliminar acceso", description = "Requiere administrador. Conserva las sesiones históricas y rechaza accesos con sesiones en curso.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Acceso eliminado lógicamente."),
+            @ApiResponse(responseCode = "403", description = "Se requiere administrador."),
+            @ApiResponse(responseCode = "404", description = "No se encontró el acceso."),
+            @ApiResponse(responseCode = "409", description = "El acceso tiene una sesión en curso.")
+    })
+    @DeleteMapping("/accesos/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void eliminarAcceso(
+            @RequestHeader(value = "Authorization", required = false) String token, @PathVariable UUID id) {
+        operaciones.eliminarAcceso(identidad.autenticar(token), id);
     }
 
     @Operation(
@@ -108,8 +127,7 @@ public class OperacionesController {
     public Configuracion configuracion(
             @RequestHeader(value = "Authorization", required = false) String token
     ) {
-        identidad.autenticar(token);
-        return operaciones.configuracion();
+        return operaciones.configuracion(identidad.autenticar(token));
     }
 
     @Operation(
@@ -169,13 +187,13 @@ public class OperacionesController {
 
     @Operation(
             summary = "Programar sesión",
-            description = "Agenda una sesión para un observador en un acceso y horario determinados.")
+            description = "Agenda una sesión sin superposición para el observador. Se permiten horarios consecutivos.")
     @ApiResponses({
             @ApiResponse(responseCode = "201", description = "Sesión programada."),
             @ApiResponse(responseCode = "400", description = "El horario, el acceso o el observador son inválidos."),
             @ApiResponse(responseCode = "401", description = "Sesión ausente o inválida."),
             @ApiResponse(responseCode = "403", description = "Se requiere el rol de supervisor."),
-            @ApiResponse(responseCode = "409", description = "El observador tiene otra sesión que coincide o queda muy cerca."),
+            @ApiResponse(responseCode = "409", description = "El observador tiene otra sesión que se superpone."),
             @ApiResponse(responseCode = "503", description = "El servicio de identidad no está disponible.")
     })
     @PostMapping("/sesiones")
@@ -213,7 +231,7 @@ public class OperacionesController {
 
     @Operation(
             summary = "Cambiar estado de sesión",
-            description = "Inicia, finaliza o cancela una sesión según el rol y su estado actual.")
+            description = "Inicia, finaliza o cancela según el rol. El inicio está disponible desde la hora programada de la tienda.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Estado de la sesión actualizado."),
             @ApiResponse(responseCode = "400", description = "El identificador o el estado solicitado son inválidos."),
@@ -237,7 +255,7 @@ public class OperacionesController {
 
     @Operation(
             summary = "Registrar un conteo",
-            description = "Agrega un registro por categoría a una sesión en curso y devuelve sus totales actualizados.")
+            description = "Agrega una observación a una sesión en curso. Las visitas nuevas requieren rango de edad.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Sesión con sus conteos actualizados."),
             @ApiResponse(responseCode = "400", description = "Los datos de la solicitud son inválidos."),
@@ -256,6 +274,52 @@ public class OperacionesController {
     ) {
         Usuario usuario = identidad.autenticar(token);
         return operaciones.registrar(usuario, id, datos);
+    }
+
+    @Operation(summary = "Registrar comprador de la tienda",
+            description = "Requiere el rol CAJERO. Reutiliza el mismo UUID y rango de edad en un reintento.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Comprador registrado o recuperado por su UUID."),
+            @ApiResponse(responseCode = "400", description = "Identificador o rango de edad inválido."),
+            @ApiResponse(responseCode = "403", description = "Se requiere el rol CAJERO."),
+            @ApiResponse(responseCode = "409", description = "UUID reutilizado con otro cajero o rango.")
+    })
+    @PostMapping("/compradores")
+    public Comprador registrarComprador(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @Valid @RequestBody CompradorRequest solicitud) {
+        return operaciones.registrarComprador(identidad.autenticar(token), solicitud);
+    }
+
+    @Operation(summary = "Consultar mi conteo diario de caja",
+            description = "Requiere CAJERO. La fecha omitida toma el día actual de la tienda.")
+    @GetMapping("/compradores/conteo")
+    public ConteoCaja conteoCaja(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fecha) {
+        return operaciones.conteoCaja(identidad.autenticar(token), fecha);
+    }
+
+    @Operation(summary = "Consultar tablero de caja de la jornada",
+            description = "Solo CAJERO. Devuelve los totales de la tienda y las compras propias en el día local, sin datos personales.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "200", description = "Resumen de la jornada."),
+            @ApiResponse(responseCode = "401", description = "Sesión ausente o inválida."),
+            @ApiResponse(responseCode = "403", description = "Se requiere el rol CAJERO."),
+            @ApiResponse(responseCode = "503", description = "El servicio de identidad no está disponible.")
+    })
+    @GetMapping("/compradores/dashboard")
+    public DashboardCaja dashboardCaja(@RequestHeader(value = "Authorization", required = false) String token) {
+        return operaciones.dashboardCaja(identidad.autenticar(token));
+    }
+
+    @Operation(summary = "Consultar estadísticas diarias de la tienda",
+            description = "Requiere administrador o supervisor. Agrega todos los accesos por día local. La fecha omitida toma el día actual.")
+    @GetMapping("/estadisticas/diarias")
+    public EstadisticaDiaria estadisticaDiaria(
+            @RequestHeader(value = "Authorization", required = false) String token,
+            @RequestParam(required = false) @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate fecha) {
+        return operaciones.estadisticaDiaria(identidad.autenticar(token), fecha);
     }
 
     @Operation(
@@ -277,7 +341,7 @@ public class OperacionesController {
 
     @Operation(
             summary = "Consultar tablero de operaciones",
-            description = "Muestra un resumen de las sesiones y sus conteos según el rol del usuario.")
+            description = "Conserva el resumen histórico. Incluye la jornada para administrador y supervisor y el directorio vigente para administrador.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Resumen de operaciones disponible."),
             @ApiResponse(responseCode = "401", description = "Sesión ausente o inválida."),

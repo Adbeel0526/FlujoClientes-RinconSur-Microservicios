@@ -41,4 +41,16 @@ public class CorreoController {
             @Valid @RequestBody SolicitudCorreo datos) {
         this.correo.enviar(token, datos);
     }
+    @Operation(summary = "Enviar contraseña temporal")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Envío aceptado por SMTP."),
+            @ApiResponse(responseCode = "503", description = "SMTP no confirmó el envío.")
+    })
+    @PostMapping("/internal/notifications/temporary-password")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void enviarTemporal(
+            @RequestHeader(value = "X-Service-Token", required = false) String token,
+            @Valid @RequestBody SolicitudTemporal datos) {
+        correo.enviarTemporal(token, datos);
+    }
 }

@@ -6,7 +6,9 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
 import org.springframework.security.oauth2.jwt.Jwt;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
+import cl.duocuc.rinconsur.auth.dto.RolCuenta;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
@@ -58,8 +60,25 @@ public class CuentasController {
     public PaginaCuentas listar(
             @AuthenticationPrincipal Jwt jwt,
             @Parameter(description = "Número de página, empezando en cero.")
-            @RequestParam(defaultValue = "0") int pagina) {
-        return this.cuentas.listar(jwt.getSubject(), pagina);
+            @RequestParam(defaultValue = "0") int pagina,
+            @Parameter(description = "Parte del nombre, apellido o correo.")
+            @RequestParam(required = false) String buscar,
+            @RequestParam(required = false) RolCuenta rol,
+            @RequestParam(required = false) Boolean activo) {
+        return this.cuentas.listar(jwt.getSubject(), pagina, buscar, rol, activo);
+    }
+
+    @Operation(summary = "Eliminar cuenta", description = "Oculta la cuenta e impide el acceso con sus credenciales y JWT.")
+    @ApiResponses({
+            @ApiResponse(responseCode = "204", description = "Cuenta eliminada lógicamente."),
+            @ApiResponse(responseCode = "403", description = "Se requiere el rol de administrador."),
+            @ApiResponse(responseCode = "404", description = "No se encontró la cuenta."),
+            @ApiResponse(responseCode = "409", description = "Eliminación de la cuenta propia o del último administrador activo.")
+    })
+    @DeleteMapping("/admin/usuarios/{id}")
+    @ResponseStatus(HttpStatus.NO_CONTENT)
+    public void eliminar(@AuthenticationPrincipal Jwt jwt, @PathVariable long id) {
+        cuentas.eliminar(jwt.getSubject(), id);
     }
 
     @Operation(
@@ -78,9 +97,9 @@ public class CuentasController {
 
     @Operation(
             summary = "Crear cuenta",
-            description = "Crea una cuenta, registra su contraseña inicial y la activa.")
+            description = "Requiere nombre, apellido y correo. Genera una contraseña temporal de ocho caracteres, la envía por SMTP y activa la cuenta. Si falla el envío, repite los mismos datos para continuar el alta.")
     @ApiResponses({
-            @ApiResponse(responseCode = "201", description = "Cuenta creada y activada."),
+            @ApiResponse(responseCode = "201", description = "SMTP aceptó el correo y la cuenta está activa."),
             @ApiResponse(responseCode = "400", description = "Los datos de la solicitud son inválidos."),
             @ApiResponse(responseCode = "401", description = "Sesión ausente o inválida."),
             @ApiResponse(responseCode = "403", description = "Se requiere el rol de administrador."),
@@ -95,7 +114,7 @@ public class CuentasController {
 
     @Operation(
             summary = "Editar cuenta",
-            description = "Actualiza el nombre, el correo y el rol de una cuenta.")
+            description = "Requiere nombre, apellido y correo. Permite actualizar rol y teléfono nacional de nueve dígitos.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Cuenta actualizada."),
             @ApiResponse(responseCode = "400", description = "Los datos de la solicitud son inválidos."),
@@ -161,7 +180,7 @@ public class CuentasController {
 
     @Operation(
             summary = "Editar mi perfil",
-            description = "Actualiza los datos personales y la foto de la cuenta autenticada.")
+            description = "Requiere nombre, apellido y correo. Acepta teléfono nacional de nueve dígitos y foto JPEG en Base64 (hasta 350000 caracteres). Envía foto nula para quitarla.")
     @ApiResponses({
             @ApiResponse(responseCode = "200", description = "Perfil actualizado."),
             @ApiResponse(responseCode = "400", description = "Los datos de la solicitud son inválidos."),

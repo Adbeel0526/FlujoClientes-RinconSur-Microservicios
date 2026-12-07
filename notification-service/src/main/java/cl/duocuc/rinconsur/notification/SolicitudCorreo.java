@@ -9,5 +9,5 @@ import jakarta.validation.constraints.Size;
 public record SolicitudCorreo(
         @NotBlank @Email @Size(max = 254) String correo,
 
-        @Pattern(regexp = "[a-f0-9]{64}") @NotNull String codigo) {
+        @Pattern(regexp = "[0-9]{6}") @NotNull String codigo) {
 }

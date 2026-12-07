@@ -23,12 +23,13 @@ import cl.duocuc.rinconsur.user.data.repository.UsuarioRepository;
 import cl.duocuc.rinconsur.user.exception.UsuarioExceptionHandler;
 import cl.duocuc.rinconsur.user.model.Rol;
 import cl.duocuc.rinconsur.user.service.UsuarioService;
+import cl.duocuc.rinconsur.user.service.FotosPerfil;
 
 class UsuarioHttpTest {
     private static final String RUTA = "/internal/users";
     private static final String TOKEN = "token-interno-exclusivo-para-pruebas";
     private static final String DATOS = """
-            {"nombre":" Eva ","correo":"Eva@example.org","rol":"OBSERVADOR","activo":true}
+            {"nombre":" Eva ","apellido":" Rojas ","correo":"Eva@example.org","rol":"OBSERVADOR","activo":true}
             """;
 
     private final UsuarioRepository usuarios = mock(UsuarioRepository.class);
@@ -36,7 +37,7 @@ class UsuarioHttpTest {
     private final UsuarioEntity eva = new UsuarioEntity(7L, "Eva", "eva@example.org", Rol.OBSERVADOR,
             true, "", "", null, null);
     private final org.springframework.test.web.servlet.MockMvc mvc = MockMvcBuilders
-            .standaloneSetup(new UsuarioController(new UsuarioService(usuarios, auditoria)))
+            .standaloneSetup(new UsuarioController(new UsuarioService(usuarios, auditoria, mock(FotosPerfil.class))))
             .setControllerAdvice(new UsuarioExceptionHandler())
             .addInterceptors(new AccesoInternoInterceptor(TOKEN))
             .defaultRequest(get(RUTA).header("X-Service-Token", TOKEN))
@@ -44,7 +45,7 @@ class UsuarioHttpTest {
 
     @Test
     void rechazaSolicitudesConTokenInternoIncorrecto() throws Exception {
-        var protegido = MockMvcBuilders.standaloneSetup(new UsuarioController(new UsuarioService(usuarios, auditoria)))
+        var protegido = MockMvcBuilders.standaloneSetup(new UsuarioController(new UsuarioService(usuarios, auditoria, mock(FotosPerfil.class))))
                 .addInterceptors(new AccesoInternoInterceptor(TOKEN)).build();
         protegido.perform(get(RUTA).header("X-Service-Token", "incorrecto"))
                 .andExpect(status().isUnauthorized())
@@ -55,7 +56,7 @@ class UsuarioHttpTest {
     @Test
     void listaYBuscaUsuariosConPaginacionPredeterminada() throws Exception {
         var primeraPagina = PageRequest.of(0, 20, Sort.by("id"));
-        when(usuarios.findAll(primeraPagina)).thenReturn(new PageImpl<>(List.of(eva), primeraPagina, 1));
+        when(usuarios.directorio("", null, null, primeraPagina)).thenReturn(new PageImpl<>(List.of(eva), primeraPagina, 1));
         when(usuarios.findById(7L)).thenReturn(Optional.of(eva));
         when(usuarios.findByCorreo("eva@example.org")).thenReturn(eva);
 
@@ -111,12 +112,30 @@ class UsuarioHttpTest {
                 .andExpect(status().isBadRequest());
         mvc.perform(get(RUTA + "/texto")).andExpect(status().isBadRequest());
 
-        when(usuarios.existsByCorreo("eva@example.org")).thenReturn(true);
+        mvc.perform(post(RUTA).contentType("application/json")
+                .content(DATOS.replace(" Eva ", "E7va@")))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errores.nombre").isString());
+        mvc.perform(put(RUTA + "/7/perfil").contentType("application/json")
+                .content("""
+                        {"nombre":"María José","apellido":"Pérez42","correo":"eva@example.org"}
+                        """))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errores.apellido").isString());
+        mvc.perform(post(RUTA).contentType("application/json").content("""
+                {"nombre":"María José","correo":"maria@example.org","rol":"OBSERVADOR"}
+                """))
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errores.apellido").isString());
+        for (String telefono : List.of("91234567a", "+56", "---", "12345678")) {
+            mvc.perform(put(RUTA + "/7/perfil").contentType("application/json").content("""
+                    {"nombre":"Eva","apellido":"Rojas","correo":"eva@example.org","telefono":"%s"}
+                    """.formatted(telefono)))
+                    .andExpect(status().isBadRequest()).andExpect(jsonPath("$.errores.telefono").isString());
+        }
+        when(usuarios.findByCorreo("eva@example.org")).thenReturn(eva);
         mvc.perform(post(RUTA).contentType("application/json").content(DATOS))
                 .andExpect(status().isConflict());
         when(usuarios.saveAndFlush(any())).thenThrow(new ObjectOptimisticLockingFailureException(UsuarioEntity.class, 7L));
         mvc.perform(put(RUTA + "/7/perfil").contentType("application/json")
-                .content("{\"nombre\":\"Eva\",\"correo\":\"eva@example.org\"}"))
+                .content("{\"nombre\":\"Eva\",\"apellido\":\"Rojas\",\"correo\":\"eva@example.org\"}"))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.mensaje").value("El usuario fue modificado por otra solicitud. Vuelve a consultarlo"));
     }

@@ -2,18 +2,19 @@ package cl.duocuc.rinconsur.user.dto;
 
 import jakarta.validation.constraints.Email;
 import jakarta.validation.constraints.NotBlank;
-import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 
 public record PerfilRequest(
-        @NotBlank @Size(max = 100) String nombre,
-        @Size(max = 100) String apellido,
+        @NotBlank(message = "Debes ingresar un nombre") @NombrePersona @Size(max = 100) String nombre,
+        @NotBlank(message = "Debes ingresar un apellido") @NombrePersona @Size(max = 100) String apellido,
         @NotBlank @Email @Size(max = 254) String correo,
-        @Size(max = 30) @Pattern(regexp = "[0-9+() .-]*") String telefono,
+        @TelefonoChileno String telefono,
         @Size(max = 350000) String foto) {
 
     public PerfilRequest {
-        apellido = apellido == null ? "" : apellido;
-        telefono = telefono == null ? "" : telefono;
+        nombre = nombre == null ? null : nombre.strip();
+        apellido = apellido == null ? null : apellido.strip();
+        telefono = TelefonoChileno.Formato.nacional(telefono);
+        correo = correo == null ? null : correo.strip();
     }
 }
